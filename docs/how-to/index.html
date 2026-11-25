@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Line Art How-To</title>
+<style>
+  :root {
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --text: #1c1c1e;
+    --muted: #5d5d63;
+    --line: #dddbd4;
+    --accent: #c2410c;
+    --accent-soft: #fdeee6;
+    --warn-soft: #fff3e0;
+    --warn: #b45309;
+    --code: #efede7;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #18191b; --surface: #222326; --text: #ececee; --muted: #a3a3aa; --line: #34353a;
+      --accent: #f28a5b; --accent-soft: #3a2218; --warn-soft: #3a2a12; --warn: #f0a24a; --code: #2c2d31;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #18191b; --surface: #222326; --text: #ececee; --muted: #a3a3aa; --line: #34353a;
+    --accent: #f28a5b; --accent-soft: #3a2218; --warn-soft: #3a2a12; --warn: #f0a24a; --code: #2c2d31;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .page { max-width: 980px; margin: 0 auto; padding: 0 16px 64px; }
+  header { padding: 48px 0 24px; border-bottom: 1px solid var(--line); }
+  header p.kicker { margin: 0 0 6px; color: var(--accent); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 13px; }
+  h1 { margin: 0 0 12px; font-size: clamp(30px, 5vw, 42px); line-height: 1.15; }
+  header p.lead { margin: 0; color: var(--muted); font-size: 18px; max-width: 46em; }
+  nav.toc { margin: 24px 0 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+  nav.toc a { text-decoration: none; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; }
+  nav.toc a:hover { border-color: var(--accent); }
+  a { color: var(--accent); }
+  section { padding-top: 40px; }
+  h2 { font-size: 26px; margin: 0 0 12px; display: flex; align-items: baseline; gap: 10px; }
+  h2 .number { color: var(--accent); font-variant-numeric: tabular-nums; }
+  h3 { font-size: 18px; margin: 28px 0 8px; }
+  p, li { max-width: 46em; }
+  ol.steps { padding-left: 1.3em; }
+  ol.steps > li { margin-bottom: 10px; }
+  figure { margin: 18px 0 26px; }
+  figure img { display: block; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+  figure.wide img { width: 100%; }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; max-width: 46em; }
+  .ui { font-weight: 600; }
+  code { background: var(--code); border-radius: 4px; padding: 1px 5px; font-size: .92em; }
+  .note { background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 6px; padding: 12px 16px; margin: 16px 0; }
+  .warn { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 6px; padding: 12px 16px; margin: 16px 0; }
+  .note p, .warn p { margin: 0; }
+  .two { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .two figure { margin-top: 4px; }
+  .styles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 18px 0 26px; }
+  .styles figure { margin: 0; }
+  .styles img { width: 100%; }
+  @media (max-width: 720px) {
+    .two { grid-template-columns: 1fr; }
+    .styles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .table-wrap { overflow-x: auto; margin: 12px 0 20px; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--code); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  dl.trouble dt { font-weight: 600; margin-top: 18px; }
+  dl.trouble dd { margin: 4px 0 0; max-width: 46em; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <p class="kicker">How-to guide · Flow Line Art 1.4.6 · OrcaSlicer 2.5</p>
+  <h1>Print a picture as one continuous line</h1>
+  <p class="lead">Flow Line Art draws a picture on a printed base with a single unbroken line. The line gets wider where the picture is dark and thinner where it is light, so the picture appears without any color change inside it. This guide takes you from installing the plugin to your first print on a Bambu Lab X1 Carbon with an AMS.</p>
+  <nav class="toc" aria-label="Contents">
+    <a href="#install">1. Install</a>
+    <a href="#tab">2. Find the tab and the setting</a>
+    <a href="#first-use">3. First print</a>
+    <a href="#settings">4. Key settings</a>
+    <a href="#tips">5. Printing tips</a>
+    <a href="#trouble">6. Troubleshooting</a>
+  </nav>
+</header>
+
+<section id="install">
+  <h2><span class="number">1</span> Install, subscribe and activate</h2>
+  <p>Flow Line Art runs inside OrcaSlicer 2.5 and needs nothing else installed.</p>
+  <ol class="steps">
+    <li>Open OrcaSlicer and go to the home page (the house icon at the left of the tab bar).</li>
+    <li>Open <span class="ui">OrcaCloud</span> and sign in to your Orca Cloud account.</li>
+    <li>Find <a href="https://cloud.orcaslicer.com/app/plugins/shared-plugins/363402d5-9018-4242-919f-a4341146d616">Flow Line Art</a> and press <span class="ui">Subscribe</span>.</li>
+    <li>Open the main menu (the <span class="ui">☰</span> icon next to <span class="ui">File</span>) and choose <span class="ui">Plugins</span>.</li>
+    <li>Press <span class="ui">Refresh</span>, find Flow Line Art in the list and tick its <span class="ui">Activate</span> box.</li>
+    <li>If the tab doesn't show up right away, restart OrcaSlicer.</li>
+  </ol>
+  <div class="two">
+    <figure>
+      <img src="menu-plugins.png" alt="OrcaSlicer's main menu with Edit, View, Preferences, Open Speed Dial, Preset Bundle, Sync Presets, Plugins and Help" width="211" height="210">
+      <figcaption>The main menu. <span class="ui">Plugins</span> opens the Plugins dialog.</figcaption>
+    </figure>
+    <figure>
+      <img src="plugins-dialog.png" alt="The top of the Plugins dialog: a search box, Refresh and Install plugin buttons, and the Activate, Name, Plugin Version, Source and Status columns" width="884" height="82" loading="lazy">
+      <figcaption>The top of the Plugins dialog. Tick <span class="ui">Activate</span> in Flow Line Art's row. The Permissions tab below the list shows what you've allowed the plugin to do.</figcaption>
+    </figure>
+  </div>
+  <div class="note"><p>Flow Line Art adds two things: the <span class="ui">Flow Line Art</span> tab, where you design the picture, and a slicing step called <span class="ui">Flow Line Art G-code</span>, which draws the line when you slice. You'll use both.</p></div>
+</section>
+
+<section id="tab">
+  <h2><span class="number">2</span> Where the tab and the slicing step are</h2>
+  <p>Once the plugin is active, <span class="ui">Flow Line Art</span> appears in the main tab bar, after Prepare, Preview, Device, Project and Calibration.</p>
+  <figure>
+    <img src="tab-strip.png" alt="OrcaSlicer's tab bar with the Flow Line Art tab selected after Calibration" width="863" height="36">
+    <figcaption>The Flow Line Art tab in OrcaSlicer 2.5.2.</figcaption>
+  </figure>
+
+  <h3>Turn on the slicing step</h3>
+  <p>The picture is made when you slice. OrcaSlicer runs the plugin's slicing step only when the process preset asks for it, so do this once:</p>
+  <ol class="steps">
+    <li>On the <span class="ui">Prepare</span> tab, open the process settings and click the <span class="ui">Others</span> tab.</li>
+    <li>Scroll down to <span class="ui">Slicing Pipeline Plugin</span> and press <span class="ui">Add plugin</span>.</li>
+    <li>Choose <span class="ui">Flow Line Art G-code</span> and press <span class="ui">OK</span>.</li>
+    <li>Save the process preset (the disk icon next to its name), for example as “0.20mm Standard – Flow Line Art”. Next time, just pick that preset.</li>
+  </ol>
+  <div class="two">
+    <figure>
+      <img src="plugin-picker.png" alt="The Select slicing-pipeline Plugin dialog listing Flow Line Art G-code" width="397" height="200" loading="lazy">
+      <figcaption>The plugin picker that <span class="ui">Add plugin</span> opens.</figcaption>
+    </figure>
+    <figure>
+      <img src="process-others.png" alt="The Others tab of the process settings with Flow Line Art G-code listed under Slicing Pipeline Plugin" width="400" height="440" loading="lazy">
+      <figcaption>Process → Others after the pick. The orange arrow means the preset has unsaved changes.</figcaption>
+    </figure>
+  </div>
+  <div class="note"><p>The setting can stay on for other prints. When the plate isn't a Flow Line Art base, the slicing step leaves the G-code as it is.</p></div>
+</section>
+
+<section id="first-use">
+  <h2><span class="number">3</span> Your first print, step by step</h2>
+
+  <h3>Step 1: Set up the printer, plate and two filaments</h3>
+  <div class="two">
+    <div>
+      <p>On the <span class="ui">Prepare</span> tab, choose the Bambu Lab X1 Carbon with the <span class="ui">0.4 mm</span> nozzle and the <span class="ui">0.20mm Standard</span> process. Set the plate type to <span class="ui">Cool Plate SuperTack</span> with the plate icon next to the printer.</p>
+      <p>Add a second filament so the base and the line each have their own. A light base with a dark line gives the strongest picture, for example white and black PLA. Click a filament's number to set its color: the tab draws its preview in these colors.</p>
+    </div>
+    <figure>
+      <img src="printer-filaments.png" alt="The Printer and Filament panels: Bambu Lab X1 Carbon, 0.4 nozzle, filament 1 white PLA Basic and filament 2 black PLA Basic" width="391" height="262" loading="lazy">
+      <figcaption>X1 Carbon, 0.4 mm nozzle, white PLA as filament 1 and black PLA as filament 2.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Step 2: Choose a picture and the filaments</h3>
+  <p>Open the <span class="ui">Flow Line Art</span> tab and press <span class="ui">Choose a picture</span>. Drag the picture to move it inside the frame, and scroll to zoom. Then, under <span class="ui">Filaments</span>, set <span class="ui">Base</span> to the light filament and <span class="ui">Line</span> to the dark one.</p>
+  <p>Pictures with a clear subject and strong light and shadow work best. Fine texture is lost at line scale.</p>
+  <figure class="wide">
+    <img src="tab-picture.png" alt="The Flow Line Art tab with an orange spiral picture loaded, its preview as a black spiral line on white, the Before you slice checklist all green, and the line length, time, width and flow below" width="1586" height="958" loading="lazy">
+    <figcaption>The plugin's own spiral icon as the picture, drawn as a 60 mm Spiral on a circle. The preview uses your filament colors. Below it the tab estimates the line length, its print time, the width range and the peak flow.</figcaption>
+  </figure>
+
+  <h3>Step 3: Check the list</h3>
+  <p>The <span class="ui">Before you slice</span> list on the right reads your printer, process and filament settings. All of its points should be green before you slice. If one isn't, its text says what to change.</p>
+
+  <h3>Step 4: Save the job and add the base</h3>
+  <p>Press <span class="ui">Save job and add base to plate</span>. Flow Line Art saves your settings and the picture, and puts a plain base on the plate with each filament already assigned.</p>
+  <p>The first time, OrcaSlicer asks whether the plugin may read the base file it just made, and may ask about the Python <code>open</code> event too. Press <span class="ui">Yes</span> to both. Your answer is kept in the Plugins dialog's <span class="ui">Permissions</span> tab.</p>
+  <div class="two">
+    <figure>
+      <img src="permission-read.png" alt="Plugin permission request: Flow-Line-Art is requesting to read the following file, with Yes and No buttons" width="826" height="228" loading="lazy">
+      <figcaption>Permission to read the base file (the file path is blurred here).</figcaption>
+    </figure>
+    <figure>
+      <img src="permission-open.png" alt="Plugin permission request: Flow-Line-Art is requesting permission for the Python audit event open, with Yes and No buttons" width="736" height="209" loading="lazy">
+      <figcaption>Permission for the Python <code>open</code> event.</figcaption>
+    </figure>
+  </div>
+  <p>The base arrives as a small project. If the process preset has unsaved changes, OrcaSlicer asks what to do with them. Press <span class="ui">Save</span> to keep the slicing step in your preset. If you press <span class="ui">Discard</span>, check that <span class="ui">Flow Line Art G-code</span> is still listed under Process → Others before you slice.</p>
+  <figure>
+    <img src="unsaved-changes.png" alt="The Load project: unsaved changes dialog listing Process settings, Others, Slicing Pipeline Plugin with the new value Flow Line Art G-code, and Discard and Save buttons" width="576" height="568" loading="lazy">
+    <figcaption>Save the process preset before pressing the save button and this question doesn't come up.</figcaption>
+  </figure>
+  <figure class="wide">
+    <img src="base-on-plate.png" alt="The Prepare tab with a round 60 by 60 by 1 mm base in the middle of a Cool Plate SuperTack and the prime tower at the back right" width="1586" height="958" loading="lazy">
+    <figcaption>The base on the plate: 60 × 60 × 1 mm for a 60 mm circle with 4 base layers and 1 line layer. It is plain until you slice. The prime tower sits at the back.</figcaption>
+  </figure>
+  <div class="warn"><p>If you change any setting in the tab later, press the save button again before slicing. The slice uses the last saved job.</p></div>
+
+  <h3>Step 5: Slice and check</h3>
+  <p>Press <span class="ui">Slice plate</span>. On a Bambu Lab printer the preview shows the line on top of the base, and the G-code view marks the plugin's block with <code>; FLOW_LINE_ART_END</code>.</p>
+  <figure class="wide">
+    <img src="preview.png" alt="The Preview tab zoomed on the disc: the spiral line covers the top, the filament table shows about 4.3 g and a total time of 14 minutes, and the G-code view shows the FLOW_LINE_ART_END marker" width="1586" height="958" loading="lazy">
+    <figcaption>The sliced example: 14 minutes and 4.3 g in total, with one filament change.</figcaption>
+  </figure>
+  <div class="two">
+    <div>
+      <p>Back in the Flow Line Art tab, press <span class="ui">Check last slice</span>. The <span class="ui">Last slice</span> box confirms what the slicing step did, or tells you why it left the G-code alone.</p>
+    </div>
+    <figure>
+      <img src="last-slice.png" alt="The Last slice box: Replaced the top 1 layer(s) with a 4.1 m line from Z1, 2 min." width="300" height="95" loading="lazy">
+      <figcaption>The slicing step replaced the top layer with the line.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Step 6: Print</h3>
+  <p>Press <span class="ui">Print plate</span>, map filament 1 and filament 2 to the AMS slots holding your base and line filaments, and send the job.</p>
+</section>
+
+<section id="settings">
+  <h2><span class="number">4</span> Key settings</h2>
+
+  <h3>Style and shape</h3>
+  <div class="two">
+    <figure>
+      <img src="settings-style.png" alt="The Style card with Spiral, Zigzag, Hilbert, Relief and Calibrate, and the shapes Square, Circle, Rect, Oval and Hex" width="360" height="170" loading="lazy">
+      <figcaption>Styles on top, shapes below. Shapes a style can't fill are grayed out.</figcaption>
+    </figure>
+    <div>
+      <p><span class="ui">Spiral</span> runs from the center out with even spacing; it fits a circle, square or rectangle. <span class="ui">Zigzag</span> draws straight rows and fits every shape. <span class="ui">Hilbert</span> folds the line into a square maze and needs a square. <span class="ui">Relief</span> stacks extra passes where the picture is dark, so the picture also shows as depth in raking light. <span class="ui">Calibrate</span> prints a test disc with bands of tone steps, explained below.</p>
+    </div>
+  </div>
+  <div class="styles">
+    <figure><img src="style-spiral.png" alt="Spiral preview of the sample picture" width="320" height="320" loading="lazy"><figcaption>Spiral</figcaption></figure>
+    <figure><img src="style-raster.png" alt="Zigzag preview of the sample picture" width="320" height="320" loading="lazy"><figcaption>Zigzag</figcaption></figure>
+    <figure><img src="style-hilbert.png" alt="Hilbert preview of the sample picture on a square" width="320" height="320" loading="lazy"><figcaption>Hilbert (square)</figcaption></figure>
+    <figure><img src="style-relief.png" alt="Relief preview of the sample picture" width="320" height="320" loading="lazy"><figcaption>Relief</figcaption></figure>
+  </div>
+  <div class="warn"><p>Relief is experimental: the stacked passes can print rough. Start with Spiral or Zigzag.</p></div>
+
+  <h3>Size and layers</h3>
+  <div class="two">
+    <figure>
+      <img src="settings-size.png" alt="The Size and layers card: Art size 60 mm, Ring width 2 mm, Layer height 0.2 mm, Nozzle 0.4 mm, Base layers 4, Line layers 1, and the line Base 0.80 mm plus line 0.20 mm equals 1.00 mm" width="360" height="306" loading="lazy">
+      <figcaption>The total height is shown under the fields.</figcaption>
+    </figure>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Art size</td><td>The width of the picture. Rectangle and oval ask for a width and a height instead.</td></tr>
+          <tr><td>Ring width</td><td>A solid border of full-width line around the edge, which frames the picture.</td></tr>
+          <tr><td>Layer height, Nozzle</td><td>Must match your process and printer presets. The checklist tells you when they don't.</td></tr>
+          <tr><td>Base layers</td><td>How thick the plain base is. Four layers of 0.2 mm give a stiff 0.8 mm disc.</td></tr>
+          <tr><td>Line layers</td><td>How many times the line is retraced on top. One is enough for most pictures.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h3>Line width, flow and speed</h3>
+  <div class="two">
+    <figure>
+      <img src="settings-line.png" alt="The Line width, flow and speed card: Line pitch 0.65 mm, Min width 0.24 mm, Max width 0.64 mm, Flow multiplier 1, Print speed 40 mm/s, Width change limit 0.15" width="360" height="282" loading="lazy">
+      <figcaption>The defaults suit a 0.4 mm nozzle.</figcaption>
+    </figure>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Line pitch</td><td>The distance between neighboring turns or rows. Smaller shows finer detail and makes a longer line.</td></tr>
+          <tr><td>Min width, Max width</td><td>The line's width in the lightest and the darkest parts. A wider range gives more contrast.</td></tr>
+          <tr><td>Flow multiplier</td><td>Scales the line's extrusion only. Raise it a little if thin parts break up.</td></tr>
+          <tr><td>Print speed</td><td>The line prints at this constant speed; only the flow changes.</td></tr>
+          <tr><td>Width change limit</td><td>How fast the width may change along the line, in mm of width per mm of path. Lower is smoother, higher is sharper.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h3>Tone</h3>
+  <div class="two">
+    <figure>
+      <img src="settings-tone.png" alt="The Tone card: Automatic tone ticked, Invert unticked, Contrast 1.20 and Gamma 1.00 with sliders" width="360" height="210" loading="lazy">
+      <figcaption>Tone controls work on the picture before the line is planned.</figcaption>
+    </figure>
+    <div>
+      <p><span class="ui">Automatic tone</span> stretches the picture over its own light-to-dark range, which helps dull photos. <span class="ui">Invert</span> swaps light and dark, for a light line on a dark base. <span class="ui">Contrast</span> and <span class="ui">Gamma</span> fine-tune the result; watch the preview as you move them.</p>
+      <p><span class="ui">Calibrate</span> prints a test disc with bands of tone steps in your filaments, darkest first. Enter the step that looks mid-gray and press <span class="ui">Set gamma from it</span> to match the tab's tones to your print.</p>
+    </div>
+  </div>
+</section>
+
+<section id="tips">
+  <h2><span class="number">5</span> Printing tips: X1 Carbon, AMS, Cool Plate SuperTack</h2>
+  <ul>
+    <li><strong>Plate.</strong> Set the plate type to <span class="ui">Cool Plate SuperTack</span> in OrcaSlicer, so the bed temperature comes from the filament preset's SuperTack value. Keep the surface clean and free of grease; the thin base needs a flat, fully stuck first layer.</li>
+    <li><strong>Prime tower.</strong> Leave it on. The line is the only part in the second filament, and the tower cleans the nozzle after the swap, so the start of the line isn't a gray mix. The checklist warns when it's off.</li>
+    <li><strong>AMS mapping.</strong> In the <span class="ui">Print plate</span> dialog, check that filament 1 goes to the base color and filament 2 to the line color. A swapped mapping prints a white line on black.</li>
+    <li><strong>One filament change.</strong> The base prints first and the line last, so a plate needs only one change. The 60 mm example takes 14 minutes and about 4.3 g of PLA.</li>
+    <li><strong>Matching presets.</strong> Keep the tab's layer height and nozzle the same as the process and printer presets. Otherwise the slice stops with a message.</li>
+    <li><strong>Removing the print.</strong> Let the plate cool, then flex it. The disc is thin, so don't pry it off with a scraper while it's warm.</li>
+    <li><strong>First picture.</strong> Start with the defaults and a high-contrast picture. Print the <span class="ui">Calibrate</span> disc once per filament pair if the tones look off.</li>
+  </ul>
+</section>
+
+<section id="trouble">
+  <h2><span class="number">6</span> Troubleshooting</h2>
+  <dl class="trouble">
+    <dt>The Flow Line Art tab doesn't appear.</dt>
+    <dd>Open ☰ → Plugins, press Refresh and make sure Flow Line Art is ticked in the Activate column. Then restart OrcaSlicer. If you have both a downloaded copy and the subscribed one, activate only one: two copies can't run side by side.</dd>
+
+    <dt>The slice shows a plain base, without the line.</dt>
+    <dd>Check Process → Others → Slicing Pipeline Plugin lists Flow Line Art G-code, then press the tab's save button again and re-slice. <span class="ui">Check last slice</span> tells you what the slicing step did.</dd>
+
+    <dt>The slice stops with a message about layer height or nozzle.</dt>
+    <dd>The tab's Layer height and Nozzle must match the process and printer presets. Change them in the tab, save again and slice.</dd>
+
+    <dt>OrcaSlicer asks for permissions or about unsaved changes when the base is added.</dt>
+    <dd>Answer Yes to the permission requests: the plugin reads only the base file it just made. For unsaved changes, press Save, or save the process preset beforehand. See Step 4.</dd>
+
+    <dt>The base isn't added to the plate.</dt>
+    <dd>Adding the base automatically works on Windows. On other systems the tab shows where the base file is; import it with File → Import.</dd>
+
+    <dt>Thin parts of the line break up, or dark parts blob.</dt>
+    <dd>For gaps, raise Min width or the Flow multiplier slightly. For blobs, lower Max width or raise the Line pitch. Keep the peak flow under your filament's volumetric limit; the tab shows it below the preview.</dd>
+
+    <dt>The picture looks flat, or light and dark are swapped.</dt>
+    <dd>Turn on Automatic tone or raise Contrast. If the line is lighter than the base, tick Invert, or swap the Base and Line filaments.</dd>
+
+    <dt>I print on another brand of printer.</dt>
+    <dd>The slicer preview shows the plain base there, but the line is in the exported G-code. Export it and press Check last slice to confirm.</dd>
+  </dl>
+</section>
+
+<footer>
+  <p>Flow Line Art 1.4.6, the current version on Orca Cloud. Screenshots are from OrcaSlicer 2.5.2 on Windows with a Bambu Lab X1 Carbon profile. The sample picture is the plugin's own spiral icon. Flow Line Art is free and open source under GPL-3.0-or-later.</p>
+</footer>
+
+</div>
+</body>
+</html>
