@@ -5,10 +5,15 @@ import math
 from dataclasses import asdict, dataclass, replace
 from typing import Callable
 
-from . import relief, shape as shape_module, tone_prep, toolpath
+from . import constant_styles, relief, shape as shape_module, tone_prep, toolpath
 from .image import GrayImage, step_image, tone
 
-MODES = ("spiral", "raster", "hilbert", "relief", "calibration")
+VARIABLE_WIDTH_MODES = ("spiral", "raster", "wave", "hilbert", "relief", "calibration")
+MODES = VARIABLE_WIDTH_MODES + constant_styles.MODES
+ROW_ANGLES = (0.0, 45.0, 90.0)  # degrees: rows across, diagonal, down
+WAVE_AMPLITUDE_PER_PITCH = 0.5  # the swing at full darkness; neighbors swing together, so the gap between rows stays
+WAVE_LENGTH_PER_PITCH = 5.0  # long enough that the slopes keep at least 0.8 pitch to the next row
+WAVE_SAMPLES_PER_LENGTH = 12
 COLOR_CHANGES = ("none", "pause")
 CONTRAST_RANGE = (0.5, 3.0)
 GAMMA_RANGE = (0.2, 3.0)
@@ -110,6 +115,9 @@ class Params:
     shape: str = ""  # empty in a job saved before shapes existed: the mode then decides, as it did
     width: float = 0.0  # mm, used with `shape`
     height: float = 0.0
+    row_angle: float = 0.0  # degrees, for Zigzag and Waves
+    line_width: float = 0.42  # mm, the one width of the constant-width styles
+    spacing: float = 1.3  # the closest two strands may come, as a multiple of line_width (constant-width styles)
 
     def _require_known_shape(self) -> None:
         if self.shape not in shape_module.NAMES:
@@ -176,6 +184,8 @@ class Params:
                 raise ArtError(shape_module.UNAVAILABLE_NOTES[self.mode])
             if min(self.width, self.height) < 10:
                 raise ArtError("Each side of the shape must be at least 10 mm.")
+        if self.row_angle not in ROW_ANGLES:
+            raise ArtError("Row direction must be across (0), diagonal (45) or down (90).")
         if self.color_change not in COLOR_CHANGES:
             raise ArtError(f"Unknown color change: {self.color_change}")
         if self.diameter < 10:
@@ -212,6 +222,24 @@ class Params:
             raise ArtError("Nozzle diameter must be between 0.1 and 1.2 mm.")
         if self.layer_height and not 0.04 <= self.layer_height <= 0.8 * machine.nozzle:
             raise ArtError(f"Layer height must be between 0.04 and {0.8 * machine.nozzle:.2f} mm for this nozzle.")
+        if constant_styles.is_constant(self.mode):
+            _from_engine(constant_styles.check, self, machine)
+
+
+def _from_engine(call, *args, **kwargs):
+    """Runs a constant-width engine call and reports its problems as Flow's own ArtError."""
+    try:
+        return call(*args, **kwargs)
+    except constant_styles.ENGINE_ERRORS as error:
+        raise ArtError(str(error)) from error
+
+
+def constant_route(params: "Params", image: GrayImage | None, machine: Machine, stop=constant_styles.never) -> list:
+    """The constant-width line's path: slow, so the tab runs it in a thread and the job keeps it."""
+    if params.nozzle:
+        machine = replace(machine, nozzle=params.nozzle)
+    params.validate(machine)
+    return _from_engine(constant_styles.route, params, image, machine, stop)
 
 
 @dataclass(frozen=True)
@@ -269,11 +297,14 @@ class Art:
         }
 
 
-def target_width(brightness: float, params: Params) -> float:
-    """Darker image parts give a wider line, unless inverted."""
+def line_darkness(brightness: float, params: Params) -> float:
+    """0 where the line should be thinnest, 1 where widest: darker parts, unless inverted."""
     level = tone(brightness, params.contrast, params.gamma)
-    amount = level if params.invert else 1.0 - level
-    return params.width_min + (params.width_max - params.width_min) * amount
+    return level if params.invert else 1.0 - level
+
+
+def target_width(brightness: float, params: Params) -> float:
+    return params.width_min + (params.width_max - params.width_min) * line_darkness(brightness, params)
 
 
 def slew_limited(widths: list, lengths: list, slew: float) -> list:
@@ -294,23 +325,66 @@ def limited_speed(params: Params, machine: Machine, layer_height: float) -> floa
     return min(params.speed, machine.max_volumetric / (params.width_max * layer_height * params.flow))
 
 
-def _line_path(params: Params, outline: shape_module.Shape, half_x: float, half_y: float) -> list:
+def _line_path(params: Params, outline: shape_module.Shape, half_x: float, half_y: float, darkness_at) -> list:
     pitch, chord = params.pitch, params.chord
     if params.mode == "hilbert":
         return toolpath.hilbert(half_x, pitch, chord)
     if params.mode in ("spiral", "relief"):
-        return toolpath.spiral(half_x, pitch, chord) if outline.name == "circle" else toolpath.rectangular_spiral(half_x, half_y, pitch, chord)
+        return _spiral_path(params, outline, half_x, half_y)
+    return _row_path(params, outline, half_x, half_y, darkness_at)
+
+
+def _spiral_path(params: Params, outline: shape_module.Shape, half_x: float, half_y: float) -> list:
+    pitch, chord = params.pitch, params.chord
     if outline.name == "circle":
-        return toolpath.raster(half_x, pitch, chord)
-    return toolpath.serpentine(half_y, pitch, chord, lambda y: outline.row_span(y, params.edge))
+        return toolpath.spiral(half_x, pitch, chord)
+    if outline.name in ("square", "rectangle"):
+        return toolpath.rectangular_spiral(half_x, half_y, pitch, chord)
+    return toolpath.shape_spiral(outline.reach, params.edge, outline.inset(0.0, 0.0), pitch, chord)
 
 
-def build(params: Params, image: GrayImage | None, machine: Machine, layer_height: float) -> Art:
+def _row_path(params: Params, outline: shape_module.Shape, half_x: float, half_y: float, darkness_at) -> list:
+    """Zigzag or Waves: rows joined at their ends, across, diagonal or down."""
+    pitch, chord = params.pitch, params.chord
+    waving = params.mode == "wave"
+    if not waving and not params.row_angle:  # the rows of earlier versions, kept point for point
+        if outline.name == "circle":
+            return toolpath.raster(half_x, pitch, chord)
+        return toolpath.serpentine(half_y, pitch, chord, lambda y: outline.row_span(y, params.edge))
+    angle = math.radians(params.row_angle)
+    swing = WAVE_AMPLITUDE_PER_PITCH * pitch if waving else 0.0
+    wavelength = WAVE_LENGTH_PER_PITCH * pitch
+    step = min(chord, wavelength / WAVE_SAMPLES_PER_LENGTH) if waving else chord
+    inset = params.edge + swing
+    rows = toolpath.serpentine(outline.half_across(angle) - inset, pitch, step, lambda y: outline.row_span(y, inset, angle))
+    cos, sin = math.cos(angle), math.sin(angle)
+
+    def on_plate(x: float, y: float) -> tuple:
+        return (x * cos - y * sin, x * sin + y * cos)
+
+    if waving:
+        rows = [(x, y + swing * darkness_at(*on_plate(x, y)) * math.sin(2 * math.pi * x / wavelength)) for x, y in rows]
+    return [on_plate(x, y) for x, y in rows]
+
+
+def _build_constant(params: Params, image: GrayImage | None, machine: Machine, layer_height: float, route: list | None) -> Art:
+    points = list(route) if route else constant_route(params, image, machine)
+    if len(points) < 2:
+        raise ArtError("The saved line is empty. Press the save button again.")
+    widths = [params.line_width] * (len(points) - 1)
+    speed = min(params.speed, machine.max_volumetric / (params.line_width * layer_height * params.flow))
+    return Art(points, widths, layer_height, speed, params, machine)
+
+
+def build(params: Params, image: GrayImage | None, machine: Machine, layer_height: float, route: list | None = None) -> Art:
+    """The line with its widths. `route`: a constant-width style's saved path, so it is not searched again."""
     if params.nozzle:
         machine = replace(machine, nozzle=params.nozzle)
     params.validate(machine)
     if layer_height <= 0:
         raise ArtError("Layer height must be positive.")
+    if constant_styles.is_constant(params.mode):
+        return _build_constant(params, image, machine, layer_height, route)
     half_x, half_y = params.half_extents
     if min(half_x, half_y) <= params.pitch:
         raise ArtError("The shape is too small for this pitch and width.")
@@ -328,7 +402,11 @@ def build(params: Params, image: GrayImage | None, machine: Machine, layer_heigh
         image = image.center_crop(half_x / half_y)
         if params.auto_tone:
             image = tone_prep.prepare(image, inverted=params.invert)
-        points = _line_path(params, outline, half_x, half_y)
+
+        def darkness_at(x: float, y: float) -> float:
+            return line_darkness(image.sample((x / half_x + 1) / 2, (1 - y / half_y) / 2), params)
+
+        points = _line_path(params, outline, half_x, half_y, darkness_at)
 
     widths = []
     lengths = []

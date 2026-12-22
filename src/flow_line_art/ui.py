@@ -23,6 +23,10 @@ _PAGE = r"""<!doctype html>
 #file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 #fileName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #path { word-break: break-all; }
+/* nine styles do not fit one row: three rows of three, the one-width styles on the last */
+#modes { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
+#modes button:nth-child(3n+1) { border-left: 0; }
+#modes button:nth-child(n+4) { border-top: 1px solid var(--orca-border); }
 @media (max-width: 1240px) {
   .app { grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto;
     grid-template-areas: "controls stage" "controls status" "controls actions"; }
@@ -49,11 +53,15 @@ _PAGE = r"""<!doctype html>
       <div class="ol-segments" id="modes">
         <button type="button" data-mode="spiral">Spiral</button>
         <button type="button" data-mode="raster">Zigzag</button>
+        <button type="button" data-mode="wave">Waves</button>
         <button type="button" data-mode="hilbert">Hilbert</button>
         <button type="button" data-mode="relief">Relief</button>
         <button type="button" data-mode="calibration">Calibrate</button>
+        <button type="button" data-mode="tsp" title="One line of one width that never crosses itself; tone from how tightly it packs">TSP line</button>
+        <button type="button" data-mode="frequency" title="Rows of one width that wave faster where the picture is dark">Freq. waves</button>
+        <button type="button" data-mode="adaptive" title="A Hilbert curve of one width whose cells get finer where the picture is dark">Adaptive</button>
       </div>
-      <select id="mode" hidden><option value="spiral"></option><option value="raster"></option><option value="hilbert"></option><option value="relief"></option><option value="calibration"></option></select>
+      <select id="mode" hidden><option value="spiral"></option><option value="raster"></option><option value="wave"></option><option value="hilbert"></option><option value="relief"></option><option value="calibration"></option><option value="tsp"></option><option value="frequency"></option><option value="adaptive"></option></select>
       <div class="ol-segments" id="shapes" style="margin-top:8px">
         <button type="button" data-shape="square">Square</button>
         <button type="button" data-shape="circle">Circle</button>
@@ -63,6 +71,12 @@ _PAGE = r"""<!doctype html>
       </div>
       <select id="shape" hidden><option value="square">Square</option><option value="circle">Circle</option><option value="rectangle">Rect</option><option value="oval">Oval</option><option value="hexagon">Hexagon</option></select>
       <div class="ol-muted" id="shapeNote" style="margin-top:6px"></div>
+      <div class="ol-segments" id="rowAngles" style="margin-top:8px">
+        <button type="button" data-angle="0" title="Rows run across">Across</button>
+        <button type="button" data-angle="45" title="Rows run corner to corner">Diagonal</button>
+        <button type="button" data-angle="90" title="Rows run top to bottom">Down</button>
+      </div>
+      <select id="row_angle" hidden><option value="0">Across</option><option value="45">Diagonal</option><option value="90">Down</option></select>
     </div>
     <div class="ol-card">
       <h2>Filaments</h2>
@@ -75,7 +89,7 @@ _PAGE = r"""<!doctype html>
       <label class="ol-field" id="sizeRow">Art size <span class="ol-input unit"><input id="diameter" type="number" step="0.1" min="10"><small>mm</small></span></label>
       <label class="ol-field" id="widthRow">Width <span class="ol-input unit"><input id="width" type="number" step="0.1" min="10"><small>mm</small></span></label>
       <label class="ol-field" id="heightRow">Height <span class="ol-input unit"><input id="height" type="number" step="0.1" min="10"><small>mm</small></span></label>
-      <label class="ol-field">Ring width <span class="ol-input unit"><input id="ring" type="number" step="0.5" min="0"><small>mm</small></span></label>
+      <label class="ol-field variableOnly">Ring width <span class="ol-input unit"><input id="ring" type="number" step="0.5" min="0"><small>mm</small></span></label>
       <label class="ol-field">Layer height <span class="ol-input unit"><input id="layer_height" type="number" step="0.01" min="0.04"><small>mm</small></span></label>
       <label class="ol-field">Nozzle <span class="ol-input unit"><input id="nozzle" type="number" step="0.05" min="0.1" max="1.2"><small>mm</small></span></label>
       <label class="ol-field">Base layers <span class="ol-input"><input id="base_layers" type="number" step="1" min="1"></span></label>
@@ -85,12 +99,15 @@ _PAGE = r"""<!doctype html>
     </div>
     <details class="ol-card">
       <summary>Line width, flow and speed</summary>
-      <label class="ol-field">Line pitch <span class="ol-input unit"><input id="pitch" type="number" step="0.01" min="0.1"><small>mm</small></span></label>
-      <div class="ol-field ol-slider"><span>Min width</span><input id="width_minSlider" type="range" aria-label="Min width slider"><span class="ol-input unit"><input id="width_min" type="number" aria-label="Min width"><small>mm</small></span></div>
-      <div class="ol-field ol-slider"><span>Max width</span><input id="width_maxSlider" type="range" aria-label="Max width slider"><span class="ol-input unit"><input id="width_max" type="number" aria-label="Max width"><small>mm</small></span></div>
+      <label class="ol-field constantOnly">Line width <span class="ol-input unit"><input id="line_width" type="number" step="0.01" min="0.2"><small>mm</small></span></label>
+      <label class="ol-field constantOnly" title="How close two strands may come, as a multiple of the line width. Larger: coarser and faster">Detail spacing <span class="ol-input"><input id="spacing" type="number" step="0.1" min="1.3" max="4"></span></label>
+      <div class="ol-muted constantOnly">One line width throughout. Finding the line takes a few seconds, up to a minute for a detailed picture. Each side needs at least 60 mm.</div>
+      <label class="ol-field variableOnly">Line pitch <span class="ol-input unit"><input id="pitch" type="number" step="0.01" min="0.1"><small>mm</small></span></label>
+      <div class="ol-field ol-slider variableOnly"><span>Min width</span><input id="width_minSlider" type="range" aria-label="Min width slider"><span class="ol-input unit"><input id="width_min" type="number" aria-label="Min width"><small>mm</small></span></div>
+      <div class="ol-field ol-slider variableOnly"><span>Max width</span><input id="width_maxSlider" type="range" aria-label="Max width slider"><span class="ol-input unit"><input id="width_max" type="number" aria-label="Max width"><small>mm</small></span></div>
       <label class="ol-field">Flow multiplier <span class="ol-input"><input id="flow" type="number" step="0.01" min="0.5" max="1.5"></span></label>
       <label class="ol-field">Print speed <span class="ol-input unit"><input id="speed" type="number" step="1" min="1"><small>mm/s</small></span></label>
-      <label class="ol-field">Width change limit <span class="ol-input"><input id="slew" type="number" step="0.01" min="0.01"></span></label>
+      <label class="ol-field variableOnly">Width change limit <span class="ol-input"><input id="slew" type="number" step="0.01" min="0.01"></span></label>
     </details>
     <details class="ol-card">
       <summary>Tone: automatic, invert, contrast, gamma</summary>
@@ -147,12 +164,16 @@ _PAGE = r"""<!doctype html>
   <div class="actions">
     <div class="ol-muted" id="msg"></div>
     <div class="ol-muted" id="path"></div>
+    <div class="ol-muted" id="saveNote"></div>
     <button type="button" class="ol-button" id="save">Save job and add base to plate</button>
+    <button type="button" class="ol-button" id="sampler" title="One plate of 24 small numbered drafts: every style, shape and look option, with this picture and these filaments" style="margin-top:6px">Add sampler plate</button>
+    <button type="button" class="ol-button quiet" id="samplerOneWidth" title="One plate of 8 numbered 64 mm drafts of TSP line, Freq. waves and Adaptive, with this picture and these filaments. Finding the lines takes a minute or more" style="margin-top:6px">Add one-width sampler plate</button>
     <button type="button" class="ol-button quiet" id="refresh">Check last slice</button>
   </div>
 </form>
 <script>
-var fields = ["mode","shape","width","height","base_filament","art_filament","color_change","diameter","nozzle","layer_height","base_layers","art_layers","flow","ring","pitch","width_min","width_max","speed","slew","auto_tone","invert","contrast","gamma","steps"];
+var fields = ["mode","shape","row_angle","width","height","base_filament","art_filament","color_change","diameter","nozzle","layer_height","base_layers","art_layers","flow","ring","pitch","width_min","width_max","speed","slew","auto_tone","invert","contrast","gamma","steps","line_width","spacing"];
+var CONSTANT_MODES = ["tsp", "frequency", "adaptive"];  // one line width; the route search runs in Python off the UI thread
 var image = null, timer = null, ready = false, snapSize = false;
 var source = null, encodeTimer = null, filaments = [], filamentKey = "";
 var printer = null, selected = null, limits = null, shapeTable = null;
@@ -291,8 +312,17 @@ function showMode() {
   var mode = el("mode").value;
   Array.prototype.forEach.call(el("modes").children, function (b) { b.className = b.dataset.mode === mode ? "on" : ""; });
   el("calib").hidden = mode !== "calibration";
+  var constant = CONSTANT_MODES.indexOf(mode) >= 0;
+  Array.prototype.forEach.call(document.querySelectorAll(".variableOnly"), function (e) { e.style.display = constant ? "none" : ""; });
+  Array.prototype.forEach.call(document.querySelectorAll(".constantOnly"), function (e) { e.style.display = constant ? "" : "none"; });
   showShape(mode);
+  showRowAngles(mode);
   ["contrastSlider", "gammaSlider"].forEach(function (id) { el(id).disabled = mode === "calibration"; });
+}
+
+function showRowAngles(mode) {
+  el("rowAngles").style.display = mode === "raster" || mode === "wave" ? "" : "none";
+  Array.prototype.forEach.call(el("rowAngles").children, function (b) { b.className = b.dataset.angle === el("row_angle").value ? "on" : ""; });
 }
 
 function check(done, title, detail) {
@@ -362,7 +392,7 @@ function request() {
   clearTimeout(timer);
   timer = setTimeout(function () {
     if (el("mode").value !== "calibration" && !image) { msg("Pick an image to see the preview."); return; }
-    msg("Computing...");
+    msg(CONSTANT_MODES.indexOf(el("mode").value) >= 0 ? "Finding the line: a few seconds, up to a minute for a detailed picture..." : "Computing...");
     send({ cmd: "preview", params: params(), image: image });
   }, 350);
 }
@@ -391,17 +421,30 @@ function fitPreview() {
 }
 window.addEventListener("resize", fitPreview);
 
+var UNSAVED_NOTE = "Save the process preset first (and any other edited preset). The base comes in as a small project, " +
+  "and OrcaSlicer stops to ask about unsaved preset changes. If it does, press Save there.";
+var PERMISSION_NOTE = "The first save asks two permission questions: may Flow Line Art read the base file it just made, " +
+  "and may it use the Python open event. Answer Yes to both.";
+
+function renderSaveNote(state) {
+  var notes = [];
+  if (state.unsaved) notes.push(UNSAVED_NOTE);
+  if (state.first_save) notes.push(PERMISSION_NOTE);
+  el("saveNote").textContent = notes.join(" ");
+}
+
 function applyState(m) {
   if (m.filaments) fillFilaments(m.filaments);
   if (m.printer) printer = m.printer;
   if (typeof m.selected === "boolean") selected = m.selected;
+  if (m.before_save) renderSaveNote(m.before_save);
   renderChecks();
 }
 
 window.orca.onMessage(function (m) {
   if (m.type === "init") {
     limits = m.limits; shapeTable = m.shapes; fillFilaments(m.filaments); setParams(m.params); showFilaments(); ready = true; showMode(); msg("");
-    applyState({ printer: m.printer, selected: m.selected });
+    applyState({ printer: m.printer, selected: m.selected, before_save: m.before_save });
     request();
   } else if (m.type === "state") {
     applyState(m);
@@ -571,6 +614,12 @@ el("mode").addEventListener("change", function () {
   if (el("mode").value === "relief" && parseInt(el("art_layers").value, 10) < 2) el("art_layers").value = RELIEF_LAYERS;
   moved();
 });
+Array.prototype.forEach.call(el("rowAngles").children, function (b) {
+  b.addEventListener("click", function () {
+    el("row_angle").value = b.dataset.angle;
+    el("row_angle").dispatchEvent(new Event("change"));
+  });
+});
 Array.prototype.forEach.call(el("shapes").children, function (b) {
   b.addEventListener("click", function () {
     el("shape").value = b.dataset.shape;
@@ -584,6 +633,12 @@ el("shape").addEventListener("change", function () {
 });
 ["width", "height", "diameter"].forEach(function (id) { el(id).addEventListener("change", moved); });
 el("save").addEventListener("click", function () { if (encodeTimer !== null) encode(); send({ cmd: "save", params: params(), image: image }); });
+el("sampler").addEventListener("click", function () { if (encodeTimer !== null) encode(); send({ cmd: "sampler", params: params(), image: image }); });
+el("samplerOneWidth").addEventListener("click", function () {
+  if (encodeTimer !== null) encode();
+  msg("Finding the 8 lines: about a minute, longer for a detailed picture...");
+  send({ cmd: "sampler", layout: "one_width", params: params(), image: image });
+});
 el("refresh").addEventListener("click", function () { send({ cmd: "state" }); });
 el("useStep").addEventListener("click", function () {
   send({ cmd: "gamma", index: parseInt(el("midstep").value, 10) - 1, steps: parseInt(el("steps").value, 10) });

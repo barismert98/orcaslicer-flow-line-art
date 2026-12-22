@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 
 Point = tuple[float, float]
+SHAPE_SPIRAL_FIRST_STEP = 0.01  # radians; the step then adapts to the chord length
+SHAPE_SPIRAL_SMALLEST_STEP = 1e-6
 
 
 def spiral(radius: float, pitch: float, chord: float) -> list[Point]:
@@ -108,6 +110,35 @@ def raster(radius: float, pitch: float, chord: float) -> list[Point]:
         return (-half, half)
 
     return serpentine(radius, pitch, chord, span_at)
+
+
+def shape_spiral(reach, outer_inset: float, inner_inset: float, pitch: float, chord: float) -> list[Point]:
+    """One line from the middle outward, each turn one pitch further from the outline than the last.
+
+    `reach(direction, inset)` gives the distance from the middle to the point `inset` inside the
+    outline along `direction`. The turns are level lines of that inside distance, so they keep one
+    pitch apart in any convex shape, not only in a circle or a rectangle.
+    """
+    def point(theta: float) -> Point:
+        r = reach(theta, outer_inset + pitch * theta / (2 * math.pi))
+        return (r * math.cos(theta), r * math.sin(theta))
+
+    end = 2 * math.pi * (inner_inset - outer_inset - pitch / 2) / pitch
+    if end <= 2 * math.pi:
+        raise ValueError("The shape is too small for a spiral at this pitch.")
+    theta, step = 0.0, SHAPE_SPIRAL_FIRST_STEP
+    points = [point(theta)]
+    while theta < end:
+        step = min(step, end - theta)
+        candidate = point(theta + step)
+        if math.dist(points[-1], candidate) > chord and step > SHAPE_SPIRAL_SMALLEST_STEP:
+            step /= 2
+            continue
+        theta += step
+        points.append(candidate)
+        if math.dist(points[-2], candidate) < chord / 2:
+            step *= 1.5
+    return points[::-1]
 
 
 def rectangular_spiral(half_width: float, half_height: float, pitch: float, chord: float) -> list[Point]:

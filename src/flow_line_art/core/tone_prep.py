@@ -8,6 +8,7 @@ from itertools import accumulate
 from operator import sub
 
 from .image import GrayImage
+from .subject import subject_levels
 
 CLIP_FRACTION = 0.01  # a few specular or black pixels must not set the range
 MIN_SPAN = 16  # below this a picture is blank, and stretching would only magnify noise
@@ -61,12 +62,14 @@ def sharpen(image: GrayImage) -> GrayImage:
 
 
 def prepare(image: GrayImage, inverted: bool = False) -> GrayImage:
-    """Stretches the picture over its real range without its outliers, then sharpens it.
+    """Stretches the picture over its subject's range without its outliers, then sharpens it.
 
+    A plain ground around the subject is left out of the measurement (see `subject`).
     `inverted` mirrors the midtone target, because an inverted job prints the light parts.
     """
-    counts = Counter(image.data)
-    total = len(image.data)
+    measured = subject_levels(image.data, image.width, image.height)
+    counts = Counter(measured)
+    total = len(measured)
     low, high = _percentile(counts, total, CLIP_FRACTION), _percentile(counts, total, 1.0 - CLIP_FRACTION)
     if high - low < MIN_SPAN:
         return image

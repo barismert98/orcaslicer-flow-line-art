@@ -7,20 +7,27 @@ from functools import cached_property
 
 NAMES = ("square", "circle", "rectangle", "oval", "hexagon")  # every shape the picker offers, in button order
 TWO_SIZES = ("rectangle", "oval")  # the shapes with a separate width and height
-SPIRAL_SHAPES = ("square", "circle", "rectangle")
 SHAPES_BY_MODE = {
-    "spiral": SPIRAL_SHAPES,
+    "spiral": NAMES,
     "raster": NAMES,
+    "wave": NAMES,
     "hilbert": ("square",),
-    "relief": SPIRAL_SHAPES,
+    "relief": NAMES,
     "calibration": ("circle",),
+    "tsp": NAMES,
+    "frequency": NAMES,
+    "adaptive": NAMES,
 }
 UNAVAILABLE_NOTES = {
-    "spiral": "A spiral keeps even line spacing only in a circle, square or rectangle.",
-    "relief": "Relief follows the spiral, which keeps even line spacing only in a circle, square or rectangle.",
+    "spiral": "",
+    "relief": "",
+    "wave": "",
     "hilbert": "A Hilbert curve only fills a square without breaking the line.",
     "calibration": "The calibration pattern is made for a disc.",
     "raster": "",
+    "tsp": "",
+    "frequency": "",
+    "adaptive": "",
 }
 SEGMENTS = 180
 EDGE_TEST_SEGMENTS = 45  # enough for an oval's inside test, and much faster than the full outline
@@ -70,10 +77,30 @@ class Shape:
             return min(self.half_width - abs(x), self.half_height - abs(y))
         return min(offset - nx * x - ny * y for nx, ny, offset in self._planes)
 
-    def row_span(self, y: float, inset: float) -> tuple | None:
-        """Where a horizontal line at `y` runs at least `inset` inside the outline; None if nowhere."""
+    def _turned_planes(self, angle: float) -> list:
+        """The edges seen from axes turned by `angle` radians, so rows along the turned x axis."""
+        if not angle:
+            return self._planes
+        cos, sin = math.cos(angle), math.sin(angle)
+        return [(nx * cos + ny * sin, ny * cos - nx * sin, offset) for nx, ny, offset in self._planes]
+
+    def half_across(self, angle: float) -> float:
+        """Half the outline's extent across rows turned by `angle` radians."""
+        cos, sin = math.cos(angle), math.sin(angle)
+        return max(abs(y * cos - x * sin) for x, y in self.outline())
+
+    def reach(self, direction: float, inset: float) -> float:
+        """How far from the middle, along `direction` in radians, the point `inset` inside the outline lies."""
+        ux, uy = math.cos(direction), math.sin(direction)
+        return min((offset - inset) / (nx * ux + ny * uy) for nx, ny, offset in self._planes if nx * ux + ny * uy > 1e-12)
+
+    def row_span(self, y: float, inset: float, angle: float = 0.0) -> tuple | None:
+        """Where a row at `y` runs at least `inset` inside the outline; None if nowhere.
+
+        With `angle`, the row and `y` are measured on axes turned by that many radians.
+        """
         left, right = -math.inf, math.inf
-        for nx, ny, offset in self._planes:
+        for nx, ny, offset in self._turned_planes(angle):
             room = offset - inset - ny * y
             if abs(nx) < 1e-12:
                 if room < 0:

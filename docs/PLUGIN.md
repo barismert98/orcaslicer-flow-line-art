@@ -15,8 +15,10 @@ The picture is made when you slice. Flow Line Art adds a slicing step that finds
 **What it does**
 - Draws the picture as one continuous line, with no travel moves inside the art.
 - Changes only the filament flow along the line, at a constant speed, within your filament's volumetric limit.
-- Spiral, zigzag lines, or a Hilbert curve on a square base.
-- Choose the outer shape: square, circle, rectangle, oval or hexagon. Zigzag fits them all, Spiral and Relief fit a circle, square or rectangle, and Hilbert needs a square.
+- Spiral, zigzag lines, wavy lines, or a Hilbert curve on a square base.
+- Three one-width styles from Line Art Studio: a TSP line that never crosses itself, frequency waves, and an adaptive Hilbert curve. Tone comes from how tightly the line packs. Finding the line takes seconds, up to a minute for a detailed picture; each side needs at least 60 mm.
+- Add sampler plate: one plate of 24 small numbered drafts of every style, shape and look option, to compare them in one print (Bambu Lab printers). Zigzag and wave rows can run across, diagonally or down.
+- Choose the outer shape: square, circle, rectangle, oval or hexagon. Spiral, Zigzag, Waves and Relief fit them all, and Hilbert needs a square.
 - Relief: darker parts of the picture print as more stacked passes of the line, so the disc gains depth in raking light. Choose 2 to 6 line layers.
 - Automatic tone stretches the picture over its real light-to-dark range. You can turn it off, and contrast, gamma and the line width range have sliders.
 - Separate filaments for the base and the art, or one filament with a pause to swap it.

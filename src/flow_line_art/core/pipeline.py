@@ -4,11 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace as dc_replace
 
 from . import art as art_module
-from . import gcode, splice
+from . import gcode, sampler, splice
 from .image import GrayImage
 
 
-JOB_FORMAT_VERSION = 3  # 2 added the top-level mode, 3 the shape; older jobs still load
+JOB_FORMAT_VERSION = 5  # 2 added the top-level mode, 3 the shape, 4 Waves and the row direction, 5 the constant-width route; older jobs still load
 
 
 @dataclass(frozen=True)
@@ -18,11 +18,19 @@ class Outcome:
     message: str
 
 
-def job_to_dict(params: art_module.Params, image: GrayImage | None) -> dict:
+def job_to_dict(params: art_module.Params, image: GrayImage | None, route: list | None = None) -> dict:
+    """`route`: a constant-width style's path, kept so the slicing step does not search for it again."""
     data = {"version": JOB_FORMAT_VERSION, "mode": params.mode, "params": params.to_dict(), "image": None}
     if image is not None:
         data["image"] = {"width": image.width, "height": image.height, "data": image.to_base64()}
+    if route is not None:
+        data["route"] = [list(point) for point in route]
     return data
+
+
+def route_from_dict(data: dict) -> list | None:
+    route = data.get("route")
+    return None if route is None else [tuple(point) for point in route]
 
 
 def job_from_dict(data: dict) -> tuple:
@@ -32,12 +40,22 @@ def job_from_dict(data: dict) -> tuple:
     return params, image
 
 
+def _process_sampler(text: str, job: dict, get_config) -> Outcome:
+    try:
+        new_text, filled = sampler.process(text, job, get_config)
+    except splice.NotPlaceholder as reason:
+        return Outcome(text, False, f"Not the Flow Line Art sampler: {reason}. G-code left as it is.")
+    return Outcome(new_text, True, f"Filled {filled} sampler drafts.")
+
+
 def process(text: str, job: dict | None, get_config) -> Outcome:
     """Raises ArtError or ValueError when the disc matches but the art cannot be built."""
     if job is None:
         return Outcome(text, False, "No saved job; G-code left as it is.")
     if splice.is_done(text):
         return Outcome(text, False, "Already processed.")
+    if job.get("mode") == sampler.SAMPLER_MODE:
+        return _process_sampler(text, job, get_config)
     params, image = job_from_dict(job)
     lines = text.split("\n")
     try:
@@ -62,7 +80,7 @@ def process(text: str, job: dict | None, get_config) -> Outcome:
             f"The job is for a {params.nozzle:g} mm nozzle but the printer preset uses {machine.nozzle:g} mm."
         )
     splice.check_bed(top, params.outline, machine)
-    art = art_module.build(params, image, machine, top.height)
+    art = art_module.build(params, image, machine, top.height, route_from_dict(job))
     block = gcode.emit(
         art,
         top.center[0],

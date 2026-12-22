@@ -238,7 +238,7 @@ def test_center_square():
     assert GrayImage(4, 2, bytes(range(8))).center_square().data == bytes([1, 2, 5, 6])
 
 
-@pytest.mark.parametrize("mode", A.MODES)
+@pytest.mark.parametrize("mode", A.VARIABLE_WIDTH_MODES)
 def test_width_range_and_slew(mode):
     a = art(replace(PARAMS, mode=mode, ring=0.0, art_layers=2))
     lengths = a.lengths()
@@ -709,12 +709,12 @@ def test_every_mode_lists_its_shapes():
     table = shape.SHAPES_BY_MODE
     assert set(table) == set(A.MODES)
     assert table["raster"] == shape.NAMES
-    assert table["spiral"] == table["relief"] == ("square", "circle", "rectangle")
+    assert table["spiral"] == table["relief"] == table["wave"] == shape.NAMES
     assert table["hilbert"] == ("square",)
     assert table["calibration"] == ("circle",)
 
 
-@pytest.mark.parametrize("mode,name", [("spiral", "oval"), ("relief", "hexagon"), ("hilbert", "circle"), ("hilbert", "rectangle"), ("calibration", "square")])
+@pytest.mark.parametrize("mode,name", [("hilbert", "circle"), ("hilbert", "rectangle"), ("calibration", "square")])
 def test_a_mode_refuses_a_shape_it_cannot_do_well(mode, name):
     with pytest.raises(A.ArtError):
         art(replace(shaped(mode, name), art_layers=3 if mode == "relief" else 1))
@@ -829,7 +829,7 @@ def test_base_files_match_the_shape(name):
 
 def test_job_format_records_the_shape():
     job = pipeline.job_to_dict(shaped("raster", "rectangle"), noise())
-    assert job["version"] == 3 and job["params"]["shape"] == "rectangle"
+    assert job["version"] == pipeline.JOB_FORMAT_VERSION and job["params"]["shape"] == "rectangle"
     assert job["params"]["width"] == 80 and job["params"]["height"] == 50
 
 

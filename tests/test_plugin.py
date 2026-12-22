@@ -141,6 +141,29 @@ def test_state_says_when_the_slicing_step_is_missing(loaded):
     assert page_call(loaded, {"cmd": "state"})["selected"] is False
 
 
+@pytest.mark.parametrize("dirty", [True, False])
+def test_state_says_when_presets_have_unsaved_changes(loaded, dirty):
+    """2.5.2 opens the base as a project and stops on unsaved preset changes; the tab warns first."""
+    config = config_for(BAMBU)
+    harness.set_host(preset_bundle=lambda: harness.fake("orca.host.PresetBundle", full_config_value=config.get))
+    harness.set_host(plater=lambda: harness.fake("orca.host.Plater", is_presets_dirty=lambda: dirty))
+    assert page_call(loaded, {"cmd": "state"})["before_save"]["unsaved"] is dirty
+
+
+def test_permission_note_lasts_until_the_first_save(loaded):
+    config = config_for(BAMBU)
+    harness.set_host(preset_bundle=lambda: harness.fake("orca.host.PresetBundle", full_config_value=config.get))
+    assert page_call(loaded, {"cmd": "state"})["before_save"]["first_save"] is True
+    save_job(loaded, config)
+    assert page_call(loaded, {"cmd": "state"})["before_save"]["first_save"] is False
+
+
+def test_page_explains_the_save_questions_before_saving(loaded):
+    html = loaded.capability(PAGE).get_ui()
+    assert 'id="saveNote"' in html and html.index('id="saveNote"') < html.index('id="save"')
+    assert "Save the process preset first" in html and "two permission questions" in html
+
+
 def test_state_carries_the_last_slice(loaded, tmp_path):
     config = config_for(BAMBU)
     save_job(loaded, config)
@@ -212,7 +235,7 @@ def test_only_the_chosen_settings_have_sliders(loaded):
 def test_each_slider_shares_a_row_with_its_number(loaded):
     page = loaded.capability(PAGE).get_ui()
     for field in SLIDER_FIELDS:
-        row = re.search(rf'<div class="ol-field ol-slider">(?:(?!</div>).)*id="{field}Slider"(?:(?!</div>).)*</div>', page)
+        row = re.search(rf'<div class="ol-field ol-slider[^"]*">(?:(?!</div>).)*id="{field}Slider"(?:(?!</div>).)*</div>', page)
         assert row and f'id="{field}"' in row.group(0)
 
 
@@ -257,7 +280,7 @@ def test_init_starts_as_a_circle_and_sends_the_shape_table(loaded):
     assert init["params"]["shape"] == "circle" and init["params"]["width"] == init["params"]["diameter"]
     assert init["shapes"]["shapes_by_mode"]["hilbert"] == ["square"]
     assert init["shapes"]["two_sizes"] == ["rectangle", "oval"]
-    assert init["shapes"]["unavailable_notes"]["spiral"]
+    assert init["shapes"]["unavailable_notes"]["hilbert"]
     used_by_page = set(re.findall(r"shapeTable\.(\w+)", loaded.capability(PAGE).get_ui()))
     assert used_by_page == set(init["shapes"])
 
@@ -450,3 +473,91 @@ def test_status_reaches_page(loaded, tmp_path):
     loaded.run_slicing(SLICING, gcode_path=str(target), config_value=config.get)
     reply = page_call(loaded, {"cmd": "status"})
     assert reply["status"]["ok"] and reply["status"]["changed"]
+
+
+def test_page_offers_every_mode_and_row_direction(loaded):
+    page = loaded.capability(PAGE).get_ui()
+    from core import art as art_core
+    assert tuple(re.findall(r'data-mode="(\w+)"', page)) == art_core.MODES
+    assert tuple(float(a) for a in re.findall(r'data-angle="(\d+)"', page)) == art_core.ROW_ANGLES
+    assert 'id="row_angle"' in page and '"row_angle"' in re.search(r"var fields = \[(.*?)\]", page).group(1)
+
+
+def test_sampler_button_saves_a_sampler_job_and_adds_its_plate(loaded):
+    harness.set_host(preset_bundle=lambda: harness.fake("orca.host.PresetBundle", full_config_value=two_filament_config().get))
+    harness.set_host(model=lambda: harness.fake("orca.host.Model", objects=lambda: []))
+    sent = []
+    loaded.module.plate.add_to_plate = lambda path: sent.append(path) or True
+    reply = page_call(loaded, {"cmd": "sampler", "params": params(base_filament=1, art_filament=2), "image": gradient()})
+    assert reply["type"] == "saved" and reply["plate"] == "added" and sent == [reply["stl"]]
+    assert reply["stl"].endswith("flow_line_art_sampler.3mf")
+    job = json.loads(Path(reply["stl"]).with_name("job.json").read_text(encoding="utf-8"))
+    assert job["mode"] == "sampler" and job["image"] is not None
+
+
+def test_page_has_the_sampler_button(loaded):
+    page = loaded.capability(PAGE).get_ui()
+    assert 'id="sampler"' in page and 'cmd: "sampler"' in page
+
+
+def constant_params(**extra):
+    return params(mode="tsp", shape="square", width=60.0, height=60.0, diameter=60.0, contrast=1.25, **extra)
+
+
+def ask_constant_preview(loaded):
+    """The reply comes from a worker thread, after on_message returns."""
+    page = loaded.capability(PAGE)
+    with harness._callback():
+        page.on_message({"cmd": "preview", "params": constant_params(), "image": gradient()})
+    return page
+
+
+def finish_route(loaded):
+    worker = getattr(loaded.capability(PAGE), "_worker", None)
+    if worker is not None:
+        worker.join(timeout=120)
+    return harness.posted[-1]
+
+
+def test_a_constant_width_preview_runs_off_the_ui_thread_and_arrives(loaded):
+    harness.set_host(preset_bundle=lambda: harness.fake("orca.host.PresetBundle", full_config_value=two_filament_config().get))
+    ask_constant_preview(loaded)
+    reply = finish_route(loaded)
+    assert reply["type"] == "preview" and reply["stats"]["width_min"] == reply["stats"]["width_max"] == 0.42
+
+
+def test_saving_a_constant_width_job_keeps_the_route(loaded):
+    harness.set_host(preset_bundle=lambda: harness.fake("orca.host.PresetBundle", full_config_value=two_filament_config().get))
+    harness.set_host(model=lambda: harness.fake("orca.host.Model", objects=lambda: []))
+    harness.set_host(app_info=lambda: {"version": "2.5.0"})
+    loaded.module.plate.add_to_plate = lambda path: True
+    ask_constant_preview(loaded)
+    finish_route(loaded)
+    reply = page_call(loaded, {"cmd": "save", "params": constant_params(base_filament=1, art_filament=2), "image": gradient()})
+    job = json.loads(Path(reply["stl"]).with_name("job.json").read_text(encoding="utf-8"))
+    assert job["mode"] == "tsp" and len(job["route"]) > 100
+
+
+def test_page_offers_the_constant_width_settings(loaded):
+    page = loaded.capability(PAGE).get_ui()
+    for field in ("line_width", "spacing"):
+        assert f'id="{field}"' in page and f'"{field}"' in re.search(r"var fields = \[(.*?)\]", page).group(1)
+
+
+def test_the_one_width_sampler_finds_its_lines_off_the_ui_thread_and_keeps_them(loaded):
+    harness.set_host(preset_bundle=lambda: harness.fake("orca.host.PresetBundle", full_config_value=two_filament_config().get))
+    harness.set_host(model=lambda: harness.fake("orca.host.Model", objects=lambda: []))
+    harness.set_host(app_info=lambda: {"version": "2.5.0"})
+    loaded.module.plate.add_to_plate = lambda path: True
+    page = loaded.capability(PAGE)
+    with harness._callback():
+        page.on_message({"cmd": "sampler", "layout": "one_width", "params": params(base_filament=1, art_filament=2, contrast=1.25), "image": gradient()})
+    reply = finish_route(loaded)
+    assert reply["type"] == "saved" and reply["sampler"]
+    job = json.loads(Path(reply["stl"]).with_name("job.json").read_text(encoding="utf-8"))
+    assert job["layout"] == "one_width" and len(job["routes"]) == 8
+
+
+def test_page_has_the_one_width_sampler_button(loaded):
+    page = loaded.capability(PAGE).get_ui()
+    assert 'id="samplerOneWidth"' in page and 'layout: "one_width"' in page

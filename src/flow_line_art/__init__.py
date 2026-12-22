@@ -3,12 +3,15 @@ import base64
 import json
 import os
 import re
+import threading
 
 import orca
 
 from . import plate
 from .core import art as art_module
+from .core import constant_styles
 from .core import pipeline, placeholder, preview
+from .core import sampler
 from .core import shape as shape_module
 from .core.image import GrayImage
 from .ui import PAGE_HTML
@@ -16,6 +19,7 @@ from .ui import PAGE_HTML
 JOB_FILE = "job.json"
 STATUS_FILE = "last_run.json"
 BASE_NAME = "flow_line_art_disc"
+SAMPLER_NAME = "flow_line_art_sampler"
 PREVIEW_SIZE = 640
 STARTING_CONTRAST = 1.2  # read best on the benchmark once automatic tone is on
 
@@ -79,6 +83,19 @@ def slicing_step_selected():
     return "Flow Line Art G-code" in str(preset_value("slicing_pipeline_plugin") or "")
 
 
+def presets_unsaved():
+    """OrcaSlicer 2.5.2 opens the base as a project, which stops on unsaved preset changes."""
+    try:
+        return bool(orca.host.plater().is_presets_dirty())
+    except (RuntimeError, AttributeError):
+        return False
+
+
+def before_save_state():
+    """What the note above the save button needs; a saved job means the permission questions were answered."""
+    return {"unsaved": presets_unsaved(), "first_save": not os.path.exists(storage_path(JOB_FILE))}
+
+
 def filament_slots():
     """The project's filaments, in slot order; slot numbers start at 1."""
     try:
@@ -127,6 +144,12 @@ def image_from_message(raw):
 
 
 class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
+    # The last constant-width route and its key: the search is slow, so saving reuses the previewed line.
+    _route_key = None
+    _route = None
+    _generation = 0  # a newer preview request cancels an older route search
+    _worker = None
+
     def get_name(self):
         return "Flow Line Art"
 
@@ -142,6 +165,7 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
             "init": self._init,
             "preview": self._preview,
             "save": self._save,
+            "sampler": self._sampler,
             "gamma": self._gamma,
             "status": self._status,
             "state": self._state,
@@ -186,6 +210,7 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
             "filaments": filament_slots(),
             "printer": printer_state(),
             "selected": slicing_step_selected(),
+            "before_save": before_save_state(),
         })
         self._status(None)
 
@@ -196,10 +221,12 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
             "printer": printer_state(),
             "selected": slicing_step_selected(),
             "filaments": filament_slots(),
+            "before_save": before_save_state(),
             "status": read_json(STATUS_FILE),
         })
 
-    def _build(self, data):
+    def _request(self, data):
+        """Settings, picture, printer and layer height for a tab message, checked against the project."""
         machine = art_module.machine_from_config(preset_value)
         params = art_module.Params.from_dict(data["params"])
         params.check_slider_limits()
@@ -207,10 +234,35 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
         if max(params.base_filament, params.art_filament) > slots:
             raise art_module.ArtError(f"This project has {slots} filament(s). Add more in the filament list first.")
         image = image_from_message(data.get("image"))
-        return params, image, art_module.build(params, image, machine, params.layer_height or current_layer_height())
+        return params, image, machine, params.layer_height or current_layer_height()
 
-    def _preview(self, data):
-        _params, _image, art = self._build(data)
+    def _known_route(self, params, image):
+        if not constant_styles.is_constant(params.mode) or image is None:
+            return None
+        return self._route if constant_styles.route_key(params, image) == self._route_key else None
+
+    def _remember_route(self, params, image, route):
+        self._route_key, self._route = constant_styles.route_key(params, image), route
+
+    def _build(self, data):
+        """Settings, picture and line. A constant-width line not previewed yet is searched here, on this thread."""
+        params, image, machine, layer = self._request(data)
+        route = self._known_route(params, image)
+        if constant_styles.is_constant(params.mode) and route is None:
+            route = art_module.constant_route(params, image, machine)
+            self._remember_route(params, image, route)
+        return params, image, art_module.build(params, image, machine, layer, route)
+
+    def _preview_reply(self):
+        """The parts of a preview read from OrcaSlicer: gathered on the UI thread, never from a worker."""
+        return {
+            "filaments": filament_slots(),
+            "printer": printer_state(),
+            "selected": slicing_step_selected(),
+            "before_save": before_save_state(),
+        }
+
+    def _post_preview(self, art, host_state):
         coverage = preview.render(art, PREVIEW_SIZE)
         self.post_message({
             "type": "preview",
@@ -219,10 +271,45 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
             "stats": art.stats(),
             "hilbert": art_module.hilbert_info(art.params) if art.params.mode == "hilbert" else None,
             "stack": stack_heights(art.params, art.layer_height),
-            "filaments": filament_slots(),
-            "printer": printer_state(),
-            "selected": slicing_step_selected(),
+            **host_state,
         })
+
+    def _preview(self, data):
+        params, image, machine, layer = self._request(data)
+        self._generation += 1
+        if constant_styles.is_constant(params.mode):
+            self._preview_constant(params, image, machine, layer)
+            return
+        self._post_preview(art_module.build(params, image, machine, layer), self._preview_reply())
+
+    def _preview_constant(self, params, image, machine, layer):
+        """Searches the route on a worker thread; a newer request cancels it."""
+        generation = self._generation
+        host_state = self._preview_reply()
+
+        def stop():
+            if generation != self._generation:
+                raise constant_styles.Canceled()
+
+        def work():
+            try:
+                route = self._known_route(params, image) or art_module.constant_route(params, image, machine, stop)
+                art = art_module.build(params, image, machine, layer, route)
+                stop()
+                self._remember_route(params, image, route)
+                self._post_preview(art, host_state)
+            except constant_styles.Canceled:
+                pass
+            except ValueError as error:  # ArtError included
+                if generation == self._generation:
+                    self.post_message({"type": "error", "message": str(error)})
+
+        worker = threading.Thread(target=work, name="flow-line-art-route", daemon=True)
+        try:
+            worker.start()
+            self._worker = worker
+        except PermissionError:  # the user refused threads: slower, but it still works
+            work()
 
     def _save(self, data):
         params, image, art = self._build(data)
@@ -231,7 +318,7 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
         disc = base_record(params, height)
         rim = params.outline.outline()
         previous = read_json(JOB_FILE) or {}
-        job = pipeline.job_to_dict(params, image)
+        job = pipeline.job_to_dict(params, image, self._known_route(params, image))
         job["disc"] = disc
         write_json(JOB_FILE, job)
         if params.two_filaments:
@@ -256,6 +343,63 @@ class FlowLineArtPage(orca.pages.PagesPluginCapabilityBase):
         else:
             state = "added" if plate.add_to_plate(path) else "manual"
         self.post_message({"type": "saved", "stl": path, "height": height, "plate": state})
+
+    def _sampler(self, data):
+        """Saves a sampler job and adds its plate of numbered drafts, built from the tab's settings.
+
+        The one-width plate first finds each draft's line, which takes a while, so that runs on a worker
+        thread; everything read from OrcaSlicer or the storage folder is read here first."""
+        layout = sampler.LAYOUTS.get(data.get("layout", sampler.FLOW.key))
+        if layout is None:
+            raise art_module.ArtError("Unknown sampler plate.")
+        machine = art_module.machine_from_config(preset_value)
+        params = art_module.Params.from_dict(data["params"])
+        params.check_slider_limits()
+        if not params.two_filaments:
+            raise art_module.ArtError("The sampler needs separate base and line filaments.")
+        slots = len(filament_slots())
+        if max(params.base_filament, params.art_filament) > slots:
+            raise art_module.ArtError(f"This project has {slots} filament(s). Add more in the filament list first.")
+        sampler.check_fits(machine, layout)
+        image = image_from_message(data.get("image"))
+        layer = params.layer_height or current_layer_height()
+        base_top = stack_heights(params, layer)["base"]
+        bed = machine.bed
+        middle = ((bed[0] + bed[2]) / 2, (bed[1] + bed[3]) / 2)
+        drafts = sampler.all_params(params, layout)
+        tower = sampler.tower_from_config(preset_value) if prime_tower_on() else None
+        objects = [
+            placeholder.TwoPartObject(sampler.name(index, layout), draft.outline.outline(), base_top, base_top + draft.art_layers * layer, position)
+            for index, (draft, position) in enumerate(zip(drafts, sampler.plate_positions(middle, bed, tower, layout, sampler.excluded_boxes(preset_value))))
+        ]
+        project_path, job_path = storage_path(SAMPLER_NAME + ".3mf"), storage_path(JOB_FILE)
+        project = placeholder.objects_3mf(objects, params.base_filament, params.art_filament, running_version())
+        height = base_top + max(draft.art_layers for draft in drafts) * layer
+
+        def finish(routes):
+            with open(project_path, "wb") as handle:
+                handle.write(project)
+            with open(job_path, "w", encoding="utf-8") as handle:
+                json.dump(sampler.job(params, image, pipeline.JOB_FORMAT_VERSION, layout, routes), handle)
+            state = "added" if plate.add_to_plate(project_path) else "manual"
+            self.post_message({"type": "saved", "stl": project_path, "height": height, "plate": state, "sampler": True})
+
+        if layout is sampler.FLOW:
+            finish(None)
+            return
+
+        def work():
+            try:
+                finish(sampler.find_routes(params, image, machine, layout))
+            except (ValueError, OSError) as error:  # ArtError included
+                self.post_message({"type": "error", "message": str(error)})
+
+        worker = threading.Thread(target=work, name="flow-line-art-sampler", daemon=True)
+        try:
+            worker.start()
+            self._worker = worker
+        except PermissionError:  # the user refused threads: slower, but it still works
+            work()
 
     def _gamma(self, data):
         gamma = art_module.gamma_from_step(int(data["index"]), int(data["steps"]))
@@ -289,5 +433,6 @@ class FlowLineArtSlicing(orca.slicing.SlicingPipelineCapabilityBase):
 @orca.plugin
 class FlowLineArtPlugin(orca.base):
     def register_capabilities(self):
+        orca.request_permissions(threading=True)  # the constant-width route search runs off the UI thread
         orca.register_capability(FlowLineArtPage)
         orca.register_capability(FlowLineArtSlicing)
